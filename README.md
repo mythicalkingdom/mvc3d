@@ -30,9 +30,9 @@ Start from the original 3D MKV whenever you can.
 
 ## Install
 
-A Debian package is built from this repository (see below):
+Download the `.deb` from the [Releases](https://github.com/mythicalkingdom/mvc3d/releases) page and install it:
 
-    sudo apt install ./mvc3d_0.1.0_amd64.deb
+    sudo apt install ./mvc3d_<version>_amd64.deb
 
 It adds **3D MKV Converter** to the menu and two commands: `mvc3d-gui` (window) and `mvc3d`
 (command line). It needs `python3-tk`, `ffmpeg` and `mkvtoolnix`, which apt installs for you; the decoder
@@ -50,6 +50,13 @@ Settings are remembered in `~/.video_3dmkv_gui.json`.
 ### Building the .deb
 
     packaging/build_deb.sh        # writes mvc3d_<version>_amd64.deb here (version in version.py)
+
+Releases are built automatically: bump `version.py`, commit, then
+
+    git tag v<version> && git push origin v<version>
+
+and the GitHub workflow (`.github/workflows/release.yml`) builds the package and attaches it to a new
+release. Pushes to `main` also build it, as a downloadable workflow artifact, without making a release.
 
 The decoder is built from the pinned submodule commit for plain x86-64 with run-time dispatch to
 AVX2/AVX-512, so the package does not depend on the CPU it was built on.
