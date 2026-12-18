@@ -222,11 +222,13 @@ class App:
     def check_tools(self):
         _, missing = mvc3d.check_tools()
         if missing:
-            self.log_line("Missing tools: " + ", ".join(missing), "err")
-            if "edge264mvc_test" in missing:
-                self.log_line("Build it: cd tools/edge264-mvc && make", "warn")
-            else:
-                self.log_line("Install mkvtoolnix and ffmpeg.", "warn")
+            help_text = mvc3d.install_help(missing)
+            self.log_line("Missing programs: " + ", ".join(missing), "err")
+            for line in help_text.splitlines():
+                self.log_line(line, "warn")
+            self.root.after(400, lambda: messagebox.showwarning(
+                "Programs missing",
+                "This program needs: " + ", ".join(missing) + "\n\n" + help_text))
 
     def save_settings(self):
         d = {"input_dir": self.input_dir, "output_dir": self.v_out.get(), "sbs": self.v_sbs.get(),

@@ -1,4 +1,4 @@
-name: Build .deb (and release on version tags)
+name: Build .deb and Windows installer (release on version tags)
 
 on:
   push:
@@ -50,10 +50,87 @@ jobs:
           name: mvc3d-deb
           path: mvc3d_*_amd64.deb
 
+  decoder-windows:
+    # the decoder is plain C: cross-compile it with MinGW (same recipe as packaging/win/build-win.sh)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Build edge264mvc_test.exe
+        run: |
+          sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+          SRC=$(mktemp -d)
+          git -C tools/edge264-mvc archive HEAD | tar -x -C "$SRC"
+          make -C "$SRC" -j"$(nproc)" OS=windows CC=x86_64-w64-mingw32-gcc \
+               CFLAGS="-march=x86-64 -mtune=generic" VARIANTS=x86-64-v2,x86-64-v3,x86-64-v4
+          x86_64-w64-mingw32-strip --strip-unneeded "$SRC/edge264mvc_test.exe" "$SRC/edge264mvc.2.dll"
+          mkdir -p build/decoder
+          cp "$SRC/edge264mvc_test.exe" "$SRC/edge264mvc.2.dll" build/decoder/
+          ls -l build/decoder
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: decoder-windows
+          path: build/decoder/*
+
+  windows:
+    needs: decoder-windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true          # for the decoder's licence file
+
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = python -c "import version; print(version.__version__)"
+          "version=$v" >> $env:GITHUB_OUTPUT
+          if ($env:GITHUB_REF -like 'refs/tags/*' -and $env:GITHUB_REF_NAME -ne "v$v") {
+            throw "Tag $env:GITHUB_REF_NAME does not match version.py ($v)"
+          }
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: decoder-windows
+          path: build/decoder
+
+      - run: pip install pyinstaller
+      - run: python build.py
+
+      - name: Build the installer
+        run: |
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=${{ steps.ver.outputs.version }}" packaging\win\mvc3d.iss
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mvc3d-windows
+          path: dist/installer/mvc3d_setup.exe
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [deb, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mvc3d-*
+          merge-multiple: true
+          path: release
+
       - name: Create the release
-        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" mvc3d_*_amd64.deb \
-            --title "3D MKV Converter ${{ steps.ver.outputs.version }}" --generate-notes
+          ls -l release
+          VER="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --title "3D MKV Converter $VER" --generate-notes

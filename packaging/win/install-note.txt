@@ -1,0 +1,11 @@
+3D MKV Converter needs two free programs that are not part of this installer:
+
+    ffmpeg      and      MKVToolNix
+
+If you do not have them yet, open a Command Prompt or PowerShell and run:
+
+    winget install Gyan.FFmpeg
+    winget install MoritzBunkus.MKVToolNix
+
+(or download them from ffmpeg.org and mkvtoolnix.download).
+Then start 3D MKV Converter. If it was already open, close it and start it again so it finds them.

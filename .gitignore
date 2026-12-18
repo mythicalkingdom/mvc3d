@@ -5,3 +5,7 @@ __pycache__/
 private/
 # local launcher with absolute paths (the .deb installs packaging/mvc3d.desktop)
 /mvc3d.desktop
+# Windows build output
+/build/
+/dist/
+*.spec

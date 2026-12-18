@@ -4,9 +4,9 @@
 
 Pipeline (nothing is written to disk except the results):
 
-    mkvextract  --named pipe-->  edge264mvc_test -O  --y4m-->  ffmpeg (x264, one or two outputs)
-                                                              ^ audio / subtitles / chapters are
-                                                                taken from the source MKV by ffmpeg
+    ffmpeg (copy to Annex B)  --pipe-->  edge264mvc_test -O  --y4m-->  ffmpeg (x264, one or two outputs)
+
+    mkvmerge then adds the source's audio, subtitles and chapters to each (MKV output).
 
 edge264mvc_test (https://github.com/jens-duttke/edge264-mvc) decodes both eyes of the AVC+MVC
 stream and writes them side by side (base view | dependent view). ffmpeg cuts the two eyes
@@ -21,7 +21,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import json
@@ -29,6 +28,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+WIN = os.name == "nt"
+APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else HERE
+EXE = ".exe" if WIN else ""
+_NO_CONSOLE = 0x08000000            # Windows: CREATE_NO_WINDOW (no console flashing up per tool)
 MODES = {"sbs": ("SBS", 3, 1), "tab": ("TAB", 4, 3)}    # key -> (label, x264 frame-packing, mkv stereo-mode)
 STD_FPS = [(24000, 1001), (24, 1), (25, 1), (30000, 1001), (30, 1), (50, 1), (60000, 1001), (60, 1)]
 MP4_AUDIO_OK = {"A_AC3", "A_EAC3", "A_AAC", "A_MPEG/L3"}
@@ -45,22 +48,102 @@ class Cancelled(Exception):
 
 
 # --- tools -------------------------------------------------------------------------------
+def _extra_dirs():
+    """Windows: where winget / the installers put ffmpeg and MKVToolNix (PATH is only refreshed
+    for programs started after an install, so look there too)."""
+    if not WIN:
+        return []
+    dirs = [APP_DIR, APP_DIR / "ffmpeg" / "bin", APP_DIR / "mkvtoolnix"]
+    for v in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
+        if os.environ.get(v):
+            dirs.append(Path(os.environ[v]) / "MKVToolNix")
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        wg = Path(local) / "Microsoft" / "WinGet"
+        dirs.append(wg / "Links")
+        dirs += sorted((wg / "Packages").glob("Gyan.FFmpeg*/ffmpeg-*/bin"))
+    return dirs
+
+
 def find_tool(name):
-    """Path of an external tool: a copy under ./tools, an env override, or on PATH."""
+    """Path of an external tool: an env override, our own build under tools/, or on PATH
+    (on Windows also the usual install folders)."""
     env = os.environ.get("MVC3D_" + name.upper().replace("-", "_"))
     candidates = [env] if env else []
     if name == "edge264mvc_test":
-        candidates.append(str(HERE / "tools" / "edge264-mvc" / "edge264mvc_test"))
+        for base in dict.fromkeys((APP_DIR, HERE)):
+            candidates.append(str(base / "tools" / "edge264-mvc" / (name + EXE)))
     candidates.append(shutil.which(name))
+    candidates += [str(d / (name + EXE)) for d in _extra_dirs()]
     for c in candidates:
-        if c and os.access(c, os.X_OK):
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
             return c
     return None
 
 
+def install_help(missing):
+    """Short text on how to get the missing programs (shown in the window and on the command line)."""
+    lines = []
+    need_ff = "ffmpeg" in missing
+    need_mkv = any(m in missing for m in ("mkvmerge",))
+    if WIN:
+        lines.append("Open a Command Prompt or PowerShell and run:")
+        if need_ff:
+            lines.append("    winget install Gyan.FFmpeg")
+        if need_mkv:
+            lines.append("    winget install MoritzBunkus.MKVToolNix")
+        lines.append("(or download them from ffmpeg.org and mkvtoolnix.download), then restart this program.")
+    else:
+        pkgs = [p for p, n in (("ffmpeg", need_ff), ("mkvtoolnix", need_mkv)) if n]
+        if pkgs:
+            lines.append("Install them, e.g.: sudo apt install " + " ".join(pkgs))
+    if "edge264mvc_test" in missing:
+        lines.append("The decoder (edge264mvc_test) is missing: reinstall the program"
+                     if WIN or HERE == Path("/usr/lib/mvc3d") else
+                     "Build the decoder: git submodule update --init && make -C tools/edge264-mvc")
+    return "\n".join(lines)
+
+
+def _popen(cmd, **kw):
+    """Popen in its own process group / without a console window; stdin defaults to nothing
+    (a windowed Windows program has no valid stdin to hand on)."""
+    kw.setdefault("stdin", subprocess.DEVNULL)
+    if WIN:
+        kw["creationflags"] = kw.get("creationflags", 0) | _NO_CONSOLE
+    else:
+        kw["start_new_session"] = True
+    return subprocess.Popen(cmd, **kw)
+
+
+def _run(cmd, **kw):
+    kw.setdefault("stdin", subprocess.DEVNULL)
+    if WIN:
+        kw["creationflags"] = kw.get("creationflags", 0) | _NO_CONSOLE
+    return subprocess.run(cmd, **kw)
+
+
+def _kill(p):
+    if p.poll() is None:
+        try:
+            if WIN:
+                p.kill()
+            else:
+                os.killpg(p.pid, signal.SIGTERM)
+        except OSError:
+            pass
+
+
+def _extract_cmd(ffmpeg, info):
+    """ffmpeg command that writes the video track as one raw Annex B stream (AVC and MVC parts
+    together) to stdout.  The decoder gives identical pictures from it as from mkvextract's output,
+    and it needs no named pipe, so it works the same on Linux and Windows."""
+    return [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(info.path),
+            "-map", f"0:{info.video_id}", "-c", "copy", "-bsf:v", "h264_mp4toannexb", "-f", "h264", "-"]
+
+
 def check_tools():
     """Return (paths dict, list of missing tool names)."""
-    paths = {n: find_tool(n) for n in ("edge264mvc_test", "ffmpeg", "mkvmerge", "mkvextract")}
+    paths = {n: find_tool(n) for n in ("edge264mvc_test", "ffmpeg", "mkvmerge")}
     return paths, [n for n, p in paths.items() if not p]
 
 
@@ -122,8 +205,8 @@ def probe(path):
     """Read the track list from the MKV with mkvmerge -J."""
     mkvmerge = find_tool("mkvmerge")
     if not mkvmerge:
-        raise ConvertError("mkvmerge not found (install mkvtoolnix)")
-    r = subprocess.run([mkvmerge, "-J", str(path)], capture_output=True, text=True)
+        raise ConvertError("mkvmerge not found\n" + install_help(["mkvmerge"]))
+    r = _run([mkvmerge, "-J", str(path)], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode not in (0, 1):
         raise ConvertError("mkvmerge could not read the file:\n" + (r.stdout + r.stderr).strip()[-500:])
     try:
@@ -205,31 +288,23 @@ def conversion_note(info, opts, mode):
 def has_mvc(info, scan_bytes=8 << 20):
     """Look for MVC NAL units (types 15/20) in the first few MB of the video stream.
     Only a 3D Blu-ray MKV has them; ordinary 2D and already-packed SBS/TAB files do not."""
-    mkvextract = find_tool("mkvextract")
-    if not mkvextract:
+    ffmpeg = find_tool("ffmpeg")
+    if not ffmpeg:
         return None
-    tmp = tempfile.mkdtemp(prefix="mvc3d_")
-    fifo = os.path.join(tmp, "v.264")
-    os.mkfifo(fifo)
-    p = subprocess.Popen([mkvextract, str(info.path), "tracks", f"{info.video_id}:{fifo}"],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    p = _popen(_extract_cmd(ffmpeg, info), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     found, seen, tail = False, 0, b""
     try:
-        with open(fifo, "rb") as f:
-            while seen < scan_bytes and not found:
-                chunk = f.read(1 << 20)
-                if not chunk:
-                    break
-                found = bool(_MVC_NAL.search(tail + chunk))
-                tail = chunk[-4:]
-                seen += len(chunk)
+        while seen < scan_bytes and not found:
+            chunk = p.stdout.read(1 << 20)
+            if not chunk:
+                break
+            found = bool(_MVC_NAL.search(tail + chunk))
+            tail = chunk[-4:]
+            seen += len(chunk)
     finally:
-        try:
-            os.killpg(p.pid, signal.SIGTERM)
-        except OSError:
-            pass
+        _kill(p)
+        p.stdout.close()
         p.wait()
-        shutil.rmtree(tmp, ignore_errors=True)
     return found
 
 
@@ -338,7 +413,7 @@ def nvenc_available():
         ffmpeg = find_tool("ffmpeg")
         ok = False
         if ffmpeg:
-            r = subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=black:s=256x144",
+            r = _run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=black:s=256x144",
                                 "-frames:v", "1", "-c:v", "h264_nvenc", "-f", "null", "-"],
                                capture_output=True)
             ok = r.returncode == 0
@@ -393,7 +468,7 @@ class _Proc:
     def __init__(self, cmd, **kw):
         self.cmd = cmd
         self.tail = []
-        self.p = subprocess.Popen(cmd, start_new_session=True, **kw)
+        self.p = _popen(cmd, **kw)
 
     def drain(self, stream, handler=None):
         def run():
@@ -409,11 +484,7 @@ class _Proc:
         return t
 
     def kill(self):
-        if self.p.poll() is None:
-            try:
-                os.killpg(self.p.pid, signal.SIGTERM)
-            except OSError:
-                pass
+        _kill(self.p)
 
 
 def check_job(info, opts):
@@ -482,7 +553,7 @@ def convert(info, opts, log=print, progress=lambda f, text="": None, cancel=None
     if info.has_mvc is False:       # packed source: no decoder needed
         missing = [m for m in missing if m != "edge264mvc_test"]
     if missing:
-        raise ConvertError("Missing tools: " + ", ".join(missing))
+        raise ConvertError("Missing tools: " + ", ".join(missing) + "\n" + install_help(missing))
     if not opts.outputs:
         raise ConvertError("Nothing to do: tick SBS and/or TAB")
     if opts.nvenc and not nvenc_available():
@@ -539,20 +610,18 @@ def convert(info, opts, log=print, progress=lambda f, text="": None, cancel=None
             ff += ["-t", f"{opts.minutes * 60:.3f}"]
         ff += ["-f", "matroska" if mkv else "mp4", str(vparts[mode] if mkv else parts[mode])]
 
-    tmp = tempfile.mkdtemp(prefix="mvc3d_")
     procs = []
     ex = dec = None
     state = {"out": 0.0, "speed": ""}
     try:
         if pipe:
-            fifo = os.path.join(tmp, "video.264")
-            os.mkfifo(fifo)
-            log("Decoding both eyes: mkvextract \u2192 edge264-mvc \u2192 ffmpeg")
-            ex = _Proc([tools["mkvextract"], str(info.path), "tracks", f"{info.video_id}:{fifo}"],
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            log("Decoding both eyes: ffmpeg \u2192 edge264-mvc \u2192 ffmpeg")
+            ex = _Proc(_extract_cmd(tools["ffmpeg"], info), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             procs.append(ex)
-            ex.drain(ex.p.stdout)
-            dec = _Proc([tools["edge264mvc_test"], fifo, "-O"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            ex.drain(ex.p.stderr)
+            dec = _Proc([tools["edge264mvc_test"], "-", "-O"], stdin=ex.p.stdout,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            ex.p.stdout.close()             # the decoder owns the read end now
             procs.append(dec)
             dec.drain(dec.p.stderr)
             enc = _Proc(ff, stdin=dec.p.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -580,7 +649,7 @@ def convert(info, opts, log=print, progress=lambda f, text="": None, cancel=None
         while enc.p.poll() is None:
             if cancel is not None and cancel.is_set():
                 raise Cancelled()
-            for pr, name in ((ex, "mkvextract"), (dec, "edge264mvc")):
+            for pr, name in ((ex, "ffmpeg (reading the source)"), (dec, "edge264mvc")):
                 rc = pr.p.poll() if pr else None
                 if rc not in (None, 0) and not opts.minutes:
                     raise ConvertError(f"{name} failed (exit {rc}):\n" + "\n".join(pr.tail[-8:]))
@@ -589,7 +658,7 @@ def convert(info, opts, log=print, progress=lambda f, text="": None, cancel=None
         if enc.p.returncode != 0:
             raise ConvertError("ffmpeg failed:\n" + "\n".join(enc.tail[-10:]))
         if pipe and not opts.minutes:
-            for pr, name in ((dec, "edge264mvc"), (ex, "mkvextract")):
+            for pr, name in ((dec, "edge264mvc"), (ex, "ffmpeg (reading the source)")):
                 try:
                     rc = pr.p.wait(timeout=30)
                 except subprocess.TimeoutExpired:
@@ -605,7 +674,6 @@ def convert(info, opts, log=print, progress=lambda f, text="": None, cancel=None
     finally:
         for pr in procs:
             pr.kill()
-        shutil.rmtree(tmp, ignore_errors=True)
 
     done = []
     for mode in tags:
@@ -632,6 +700,11 @@ def default_options(info):
 
 
 def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):      # a Windows console cannot show arrows etc.: never crash on that
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     try:
         from version import __version__
