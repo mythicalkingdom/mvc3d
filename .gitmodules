@@ -1,0 +1,3 @@
+[submodule "tools/edge264-mvc"]
+	path = tools/edge264-mvc
+	url = https://github.com/jens-duttke/edge264-mvc

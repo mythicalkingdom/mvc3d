@@ -5,9 +5,11 @@ Turns a 3D Blu-ray MKV (AVC + MVC, as made by MakeMKV) into half/full SBS and/or
     python3 mvc3d_gui.py [movie.mkv]          # window
     python3 mvc3d.py movie.mkv --sbs --tab    # command line (--help for options)
 
-Needs: python3-tk, ffmpeg, mkvtoolnix, and the decoder in tools/edge264-mvc, which is not part of this repository:
-`git clone https://github.com/jens-duttke/edge264-mvc tools/edge264-mvc && make -C tools/edge264-mvc`
-( from https://github.com/jens-duttke/edge264-mvc, BSD licence).
+Needs: python3-tk, ffmpeg, mkvtoolnix, and the decoder in tools/edge264-mvc, a git submodule
+(https://github.com/jens-duttke/edge264-mvc, BSD licence, pinned to the tested commit):
+
+    git clone --recurse-submodules <this repo>      # or, in an existing clone: git submodule update --init
+    make -C tools/edge264-mvc
 
 Pipeline: mkvextract -> named pipe -> edge264mvc_test -O (both eyes side by side) -> ffmpeg (x264, SBS and TAB
 from the same decode; audio, subtitles and chapters copied from the source). Nothing but the results is written to disk.

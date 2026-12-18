@@ -3,5 +3,3 @@ __pycache__/
 *.deb
 # movies, test clips and outputs
 private/
-# third-party decoder: clone it here (see README); it is its own git repository
-tools/edge264-mvc/
