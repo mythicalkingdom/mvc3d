@@ -17,7 +17,7 @@ from tk_style import (AMBER, BORDER, GREEN, MUTED, NAVY, PRIMARY, RED, TEXT, Thi
 
 SETTINGS_FILE = Path.home() / ".video_3dmkv_gui.json"
 DEFAULTS = {"input_dir": "", "output_dir": "", "sbs": True, "tab": True, "full": False,
-            "container": "mkv", "crf": "20", "preset": "medium", "audio_convert": "ac3"}
+            "container": "mkv", "crf": "20", "preset": "medium", "nvenc": False, "audio_convert": "ac3"}
 CHECKED, UNCHECKED = "\u2611", "\u2610"
 
 
@@ -63,6 +63,7 @@ class App:
         self.v_crf = tk.StringVar(value=str(s["crf"]))
         self.v_preset = tk.StringVar(value=s["preset"])
         self.v_aconv = tk.StringVar(value=s["audio_convert"])
+        self.v_nv = tk.IntVar(value=int(bool(s.get("nvenc"))))
         self.v_min = tk.StringVar(value="")
         self.v_base = tk.StringVar(value="")
         self.v_layout = tk.StringVar(value="")     # packed (non-MVC) source: "sbs" / "tab"
@@ -138,8 +139,17 @@ class App:
         self.label(row, "Quality (CRF):", MUTED).pack(side=tk.LEFT, padx=(20, 6))
         ttk.Entry(row, textvariable=self.v_crf, width=4).pack(side=tk.LEFT)
         self.label(row, "Speed:", MUTED).pack(side=tk.LEFT, padx=(16, 6))
-        ttk.Combobox(row, textvariable=self.v_preset, values=mvc3d.PRESETS, width=15,
-                     state="readonly").pack(side=tk.LEFT)
+        self.cb_preset = ttk.Combobox(row, textvariable=self.v_preset, values=mvc3d.PRESETS, width=15,
+                                      state="readonly")
+        self.cb_preset.pack(side=tk.LEFT)
+        row = tk.Frame(box, bg="white")
+        row.pack(fill=tk.X, padx=8, pady=2)
+        self.label(row, "Encoder:", MUTED).pack(side=tk.LEFT, padx=(2, 8))
+        self.cb_nv = ttk.Checkbutton(row, text="Use the graphics card (NVENC)", variable=self.v_nv,
+                                     command=self.update_encoder)
+        self.cb_nv.pack(side=tk.LEFT, padx=4)
+        self.l_nv = self.label(row, "", MUTED)
+        self.l_nv.pack(side=tk.LEFT, padx=12)
         row = tk.Frame(box, bg="white")
         row.pack(fill=tk.X, padx=8, pady=2)
         self.label(row, "Save in:", MUTED).pack(side=tk.LEFT, padx=(2, 8))
@@ -155,6 +165,8 @@ class App:
         self.l_note.pack(fill=tk.X, padx=10, pady=(0, 6))
         for v in (self.v_sbs, self.v_tab, self.v_full, self.v_layout):
             v.trace_add("write", lambda *a: self.update_note())
+        self.v_cont.trace_add("write", lambda *a: self.update_encoder())
+        self.update_encoder()
 
         # tracks
         outer, box = section(main, "Audio and subtitles (click a row to keep or drop it)", ui)
@@ -219,7 +231,7 @@ class App:
     def save_settings(self):
         d = {"input_dir": self.input_dir, "output_dir": self.v_out.get(), "sbs": self.v_sbs.get(),
              "tab": self.v_tab.get(), "full": bool(self.v_full.get()), "container": self.v_cont.get(),
-             "crf": self.v_crf.get(), "preset": self.v_preset.get(), "audio_convert": self.v_aconv.get()}
+             "crf": self.v_crf.get(), "preset": self.v_preset.get(), "nvenc": bool(self.v_nv.get()), "audio_convert": self.v_aconv.get()}
         try:
             SETTINGS_FILE.write_text(json.dumps(d, indent=1))
         except OSError:
@@ -293,6 +305,21 @@ class App:
         self.rb_full.configure(state=tk.NORMAL if full_ok else tk.DISABLED)
         self.l_note.configure(text=text)
 
+    def update_encoder(self):
+        """NVENC checkbox: only offered when an NVIDIA encoder works; explains the MP4 catch."""
+        if not mvc3d.nvenc_available():
+            self.v_nv.set(0)
+            self.cb_nv.state(["disabled"])
+            self.l_nv.configure(text="(no NVIDIA encoder found)", fg=MUTED)
+        elif self.v_nv.get():
+            if self.v_cont.get() == "mp4":
+                self.l_nv.configure(text="MP4 will carry no 3D flag in the video", fg=AMBER)
+            else:
+                self.l_nv.configure(text="several times faster; quality is set by CRF + 4", fg=MUTED)
+        else:
+            self.l_nv.configure(text="optional: much faster, slightly different file", fg=MUTED)
+        self.cb_preset.configure(state="disabled" if self.v_nv.get() else "readonly")
+
     def refresh_tracks(self):
         self.tree.delete(*self.tree.get_children())
         if not self.info:
@@ -349,6 +376,7 @@ class App:
         except (ValueError, AssertionError):
             raise ValueError("Quality (CRF) must be a number from 0 to 51 (18-23 is typical).")
         o.preset = self.v_preset.get()
+        o.nvenc = bool(self.v_nv.get())
         o.audio_convert = self.v_aconv.get()
         o.outdir = self.v_out.get().strip()
         txt = self.v_min.get().strip()
@@ -389,7 +417,7 @@ class App:
         self.started = time.time()
         what = " + ".join(m.upper() for m in modes)
         self.log_line(f"Converting to {what}, {'full' if opts.full else 'half'} resolution, {opts.container.upper()}, "
-                      f"CRF {opts.crf}, {opts.preset}" + (f", first {opts.minutes:g} min only" if opts.minutes else ""))
+                      f"CRF {opts.crf}, " + ("NVENC" if opts.nvenc else opts.preset) + (f", first {opts.minutes:g} min only" if opts.minutes else ""))
         self.worker = threading.Thread(target=self.run, args=(self.info, opts), daemon=True)
         self.worker.start()
 

@@ -17,6 +17,9 @@ or VR player can show. A Linux-native, much simpler replacement for the Windows 
 - Reads which eye is the base view from the file, and lets you override it.
 - Tags the result so players know the layout: Matroska stereo-mode for MKV, the x264 frame-packing
   message for both.
+- Optional NVENC encoding on an NVIDIA card (off by default): several times faster; quality is set by CRF + 4.
+  NVENC cannot write the frame-packing tag into the video, so MKV files keep their stereo-mode flag but MP4
+  files carry no 3D flag.
 - Pick the audio and subtitle tracks to keep; test on just the first few minutes; stop at any time.
 - Refuses files that are not 3D Blu-ray MKVs, and can **repack** a file that is already SBS or TAB
   into the other layout:

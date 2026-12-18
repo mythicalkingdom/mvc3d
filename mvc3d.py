@@ -253,6 +253,7 @@ class Options:
     container: str = "mkv"          # "mkv" | "mp4"
     crf: int = 20
     preset: str = "medium"
+    nvenc: bool = False             # encode on the NVIDIA card instead of x264 (faster, no frame-packing tag in the stream)
     base_view: str = "left"         # MVC source: which eye is in the AVC (base) stream
     src_layout: str = ""            # packed source: "sbs" / "tab" (default: detected)
     right_first: bool = None        # packed source: right eye first (default: detected)
@@ -326,6 +327,34 @@ def _eye_filters(info, opts, tags):
         parts.append(f"[l{k}][r{k}]{'hstack' if mode == 'sbs' else 'vstack'},setsar=1,format=yuv420p[o{k}]")
         labels[mode] = f"o{k}"
     return ";".join(parts), labels
+
+
+_NVENC = {}
+
+
+def nvenc_available():
+    """True if ffmpeg can open an NVENC H.264 encoder on this machine."""
+    if "ok" not in _NVENC:
+        ffmpeg = find_tool("ffmpeg")
+        ok = False
+        if ffmpeg:
+            r = subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=black:s=256x144",
+                                "-frames:v", "1", "-c:v", "h264_nvenc", "-f", "null", "-"],
+                               capture_output=True)
+            ok = r.returncode == 0
+        _NVENC["ok"] = ok
+    return _NVENC["ok"]
+
+
+def _video_args(opts, fp):
+    """Encoder options: x264 (writes the frame-packing tag) or NVENC (several times faster)."""
+    if opts.nvenc:
+        # cq = CRF + 4 gave about the same size and PSNR as x264 medium in a test
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr",
+                "-cq", str(min(51, opts.crf + 4)), "-b:v", "0", "-spatial-aq", "1",
+                "-temporal-aq", "1", "-rc-lookahead", "32", "-forced-idr", "1"]
+    return ["-c:v", "libx264", "-preset", opts.preset, "-crf", str(opts.crf),
+            "-x264-params", f"frame-packing={fp}"]
 
 
 def _stream_args(info, opts, src):
@@ -456,7 +485,12 @@ def convert(info, opts, log=print, progress=lambda f, text="": None, cancel=None
         raise ConvertError("Missing tools: " + ", ".join(missing))
     if not opts.outputs:
         raise ConvertError("Nothing to do: tick SBS and/or TAB")
+    if opts.nvenc and not nvenc_available():
+        raise ConvertError("No NVENC encoder available (needs an NVIDIA card and driver). Untick the graphics card option.")
     tags = check_job(info, opts)
+    if opts.nvenc and opts.container == "mp4":
+        log("Note: NVENC cannot write the 3D frame-packing tag, so these MP4 files carry no 3D flag "
+            "in the video (players that need it will not detect 3D).")
     finals = {m: output_path(info, opts, m) for m in tags}
     for p in finals.values():
         if p.resolve() == info.path.resolve():
@@ -489,13 +523,11 @@ def convert(info, opts, log=print, progress=lambda f, text="": None, cancel=None
         fp = MODES[mode][1]
         if mkv:
             ff += ["-map", f"[{labels[mode]}]", "-map_chapters", "-1", "-map_metadata", "-1",
-                   "-c:v", "libx264", "-preset", opts.preset, "-crf", str(opts.crf),
-                   "-x264-params", f"frame-packing={fp}"]
+                   *_video_args(opts, fp)]
         else:
             ff += ["-map", f"[{labels[mode]}]", *_stream_args(info, opts, src),
                    "-map_chapters", str(src), "-map_metadata", str(src),
-                   "-c:v", "libx264", "-preset", opts.preset, "-crf", str(opts.crf),
-                   "-x264-params", f"frame-packing={fp}"]
+                   *_video_args(opts, fp)]
         if pipe:        # the decoder's raw frames carry no colour tags
             ff += ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                    "-color_range", "tv"]
@@ -613,6 +645,8 @@ def main(argv=None):
     ap.add_argument("--mp4", action="store_true")
     ap.add_argument("--crf", type=int, default=20)
     ap.add_argument("--preset", default="medium", choices=PRESETS)
+    ap.add_argument("--nvenc", action="store_true",
+                    help="encode on the NVIDIA card (several times faster; MP4 gets no frame-packing tag)")
     ap.add_argument("--base", choices=("left", "right"), help="eye in the AVC stream (default: from the file)")
     ap.add_argument("--from-layout", choices=("sbs", "tab"), help="source is a packed file with this layout (default: detected)")
     ap.add_argument("--right-first", action="store_true", help="packed source: right eye first")
@@ -625,6 +659,7 @@ def main(argv=None):
     opts = default_options(info)
     opts.outputs = tuple(m for m in ("sbs", "tab") if getattr(a, m)) or ("sbs", "tab")
     opts.full, opts.container, opts.crf, opts.preset = a.full, "mp4" if a.mp4 else "mkv", a.crf, a.preset
+    opts.nvenc = a.nvenc
     opts.audio_convert, opts.minutes, opts.outdir, opts.overwrite = a.audio_convert, a.minutes, a.outdir, a.overwrite
     if info.has_mvc:
         if a.base:
