@@ -25,8 +25,8 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("3D MKV Converter")
-        root.geometry("800x960")
-        root.minsize(700, 820)
+        root.geometry("800x995")
+        root.minsize(700, 850)
         root.configure(bg="white")
         icon = Path(__file__).resolve().parent / "mvc3d.png"
         if icon.exists():
