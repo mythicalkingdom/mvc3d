@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Small Tk front end for mvc3d.py: pick a 3D Blu-ray MKV (AVC + MVC, as made by MakeMKV) and
 write SBS and/or TAB versions of it. The work runs in a background thread."""
 import json
@@ -262,7 +263,7 @@ class App:
             self.v_layout.set(info.layout or "")
             self.v_rf.set(info.right_first)
             if info.layout:
-                self.l_layout.configure(text=f"(found from {info.layout_from})", fg=MUTED)
+                self.l_layout.configure(text=f"(from {info.layout_from})", fg=MUTED)
                 self.l_info.configure(text=self.l_info.cget("text") + " \u00b7 no MVC view: will be repacked")
             else:
                 self.l_layout.configure(text="Not recognised as 3D \u2013 choose if it is SBS or TAB", fg=AMBER)

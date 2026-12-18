@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Reference look for Python/Tk apps (from video_cleanup_gui.py, after mk_ssh).
 
 White panels, soft brick-red flat buttons, slate-blue headings, no bold text, thin

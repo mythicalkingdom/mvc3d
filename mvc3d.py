@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Convert a 3D Blu-ray (MVC) MKV, as made by MakeMKV, into half/full SBS and/or TAB files.
 
 Pipeline (nothing is written to disk except the results):
@@ -161,18 +162,18 @@ def detect_layout(info):
     then from its file name, then from the shape of the picture."""
     sm = info.stereo_mode
     if sm in (1, 11):
-        info.layout, info.right_first, info.layout_from = "sbs", sm == 11, "the stereo-mode flag"
+        info.layout, info.right_first, info.layout_from = "sbs", sm == 11, "stereo-mode flag"
     elif sm in (2, 3):
-        info.layout, info.right_first, info.layout_from = "tab", sm == 2, "the stereo-mode flag"
+        info.layout, info.right_first, info.layout_from = "tab", sm == 2, "stereo-mode flag"
     else:
         m = re.search(r"(?<![A-Za-z])(?:H|F|HALF|FULL)?[ ._-]?(SBS|TAB)(?![A-Za-z])", info.path.stem, re.I)
         ar = info.width / info.height
         if m:
-            info.layout, info.layout_from = m[1].lower(), "the file name"
+            info.layout, info.layout_from = m[1].lower(), "file name"
         elif ar > 2.7:
-            info.layout, info.layout_from = "sbs", "the picture shape"
+            info.layout, info.layout_from = "sbs", "picture shape"
         elif ar < 1.2:
-            info.layout, info.layout_from = "tab", "the picture shape"
+            info.layout, info.layout_from = "tab", "picture shape"
 
 
 def reference_eye(layout, W, H):

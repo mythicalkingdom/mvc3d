@@ -41,10 +41,36 @@ install -m 644 "$ROOT/README.md"     "$STAGE/usr/share/doc/mvc3d/README.md"
 install -m 644 "$SRC/LICENSE_BSD.txt" "$STAGE/usr/share/doc/mvc3d/LICENSE.edge264-mvc"
 
 cat > "$STAGE/usr/share/doc/mvc3d/copyright" <<'C'
-mvc3d (the Python program): local build for personal use.
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: mvc3d
 
-Bundled: edge264-mvc (https://github.com/jens-duttke/edge264-mvc), derived from edge264 by
-Thibault Raffaillac, under the BSD 3-clause licence; see LICENSE.edge264-mvc in this directory.
+Files: *
+Copyright: 2026 the mvc3d authors
+License: GPL-3+
+
+Files: usr/lib/mvc3d/tools/edge264-mvc/*
+Copyright: 2013-2014 Celticom / TVLabs
+           2014-2026 Thibault Raffaillac <traf@kth.se>
+           2026 Jens Duttke
+License: BSD-3-clause
+Comment: edge264-mvc, https://github.com/jens-duttke/edge264-mvc, built from source for this package.
+ The full licence text is in LICENSE.edge264-mvc in this directory.
+
+License: GPL-3+
+ This program is free software: you can redistribute it and/or modify it under the terms of
+ the GNU General Public License as published by the Free Software Foundation, either version 3
+ of the License, or (at your option) any later version.
+ .
+ This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+ without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ See the GNU General Public License for more details.
+ .
+ On Debian systems, the full text of the GNU General Public License version 3 can be found in
+ /usr/share/common-licenses/GPL-3.
+
+License: BSD-3-clause
+ Redistribution and use in source and binary forms, with or without modification, are permitted
+ provided that the conditions in LICENSE.edge264-mvc are met.
 C
 printf 'mvc3d (%s) unstable; urgency=low\n\n  * Local build.\n\n -- Local build <noreply@localhost>  %s\n' "$VERSION" "$(date -R)" \
     | gzip -9n > "$STAGE/usr/share/doc/mvc3d/changelog.gz"
