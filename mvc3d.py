@@ -60,7 +60,7 @@ def find_tool(name):
 
 def check_tools():
     """Return (paths dict, list of missing tool names)."""
-    paths = {n: find_tool(n) for n in ("edge264mvc_test", "ffmpeg", "mkvmerge", "mkvextract", "mkvpropedit")}
+    paths = {n: find_tool(n) for n in ("edge264mvc_test", "ffmpeg", "mkvmerge", "mkvextract")}
     return paths, [n for n, p in paths.items() if not p]
 
 
@@ -105,6 +105,7 @@ class Info:
     stereo_mode: int = None         # Matroska stereo-mode of the video track (13 left base, 14 right base)
     base_view: str = None           # "left" / "right" / None (undetected: ask the user)
     writing_app: str = ""
+    title: str = ""                 # Matroska segment title
     has_mvc: bool = None            # True if the stream carries the second (MVC) view
     layout: str = None              # packed (non-MVC) 3D files: "sbs" / "tab" / None = not recognised
     layout_from: str = ""           # how the layout was found (shown to the user)
@@ -131,6 +132,7 @@ def probe(path):
         raise ConvertError("mkvmerge could not read the file (is it a Matroska file?)")
     info = Info(path=Path(path))
     info.duration = j.get("container", {}).get("properties", {}).get("duration", 0) / 1e9
+    info.title = j.get("container", {}).get("properties", {}).get("title", "") or ""
     for t in j.get("tracks", []):
         p = t.get("properties", {})
         if t["type"] == "video" and not info.width:
@@ -405,6 +407,45 @@ def check_job(info, opts):
     return modes
 
 
+def _remove(*groups):
+    for g in groups:
+        for p in g.values():
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+
+def _mux_mkv(mkvmerge, info, opts, mode, video, out, log, cancel):
+    """Join the encoded video with the source's audio, subtitles and chapters."""
+    log(f"Joining audio, subtitles and chapters into the {mode.upper()} file")
+    cmd = [mkvmerge, "-q", "-o", str(out)]
+    if opts.minutes:        # test clip: cut audio, subtitles and chapters to the encoded length
+        cmd += ["--split", f"parts:00:00:00.000-{int(opts.minutes * 60) // 3600:02d}:"
+                           f"{int(opts.minutes * 60) // 60 % 60:02d}:{int(opts.minutes * 60) % 60:02d}.000"]
+    if info.title:
+        cmd += ["--title", info.title]
+    # tell players which 3D layout this is: Matroska stereo-mode 1 = SBS (left first), 3 = TAB (left first)
+    cmd += ["--stereo-mode", f"0:{MODES[mode][2]}", str(video), "--no-video"]
+    cmd += ["--audio-tracks", ",".join(map(str, opts.audio))] if opts.audio else ["--no-audio"]
+    cmd += ["--subtitle-tracks", ",".join(map(str, opts.subs))] if opts.subs else ["--no-subtitles"]
+    cmd += [str(info.path)]
+    pr = _Proc(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    pr.drain(pr.p.stdout)
+    while pr.p.poll() is None:
+        if cancel is not None and cancel.is_set():
+            pr.kill()
+            raise Cancelled()
+        time.sleep(0.2)
+    time.sleep(0.2)
+    if opts.minutes:        # mkvmerge names the piece <name>-001.<ext>
+        piece = out.with_name(out.stem + "-001" + out.suffix)
+        if piece.exists():
+            os.replace(piece, out)
+    if pr.p.returncode not in (0, 1) or not out.exists():
+        raise ConvertError("mkvmerge failed:\n" + "\n".join(pr.tail[-8:]))
+
+
 def convert(info, opts, log=print, progress=lambda f, text="": None, cancel=None):
     """Run the conversion. Returns the list of finished output paths.
     cancel is a threading.Event. Raises ConvertError / Cancelled."""
@@ -424,6 +465,11 @@ def convert(info, opts, log=print, progress=lambda f, text="": None, cancel=None
             raise ConvertError(f"Already exists: {p}")
         p.parent.mkdir(parents=True, exist_ok=True)
     parts = {m: p.with_name(p.name + ".part") for m, p in finals.items()}
+    # MKV: ffmpeg encodes only the video; mkvmerge then adds the source's audio, subtitles and
+    # chapters.  (ffmpeg alone stores each audio track as one block ahead of the video, which
+    # VLC copes with but GStreamer players such as Totem do not.)
+    mkv = opts.container == "mkv"
+    vparts = {m: p.with_name(p.name + ".video") for m, p in parts.items()}
 
     total = info.duration
     if opts.minutes and opts.minutes * 60 < total:
@@ -434,22 +480,32 @@ def convert(info, opts, log=print, progress=lambda f, text="": None, cancel=None
 
     ff = [tools["ffmpeg"], "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
           "-progress", "pipe:1", "-nostats"]
-    ff += ["-f", "yuv4mpegpipe", "-i", "-", "-i", str(info.path)] if pipe else ["-i", str(info.path)]
+    if pipe:
+        ff += ["-f", "yuv4mpegpipe", "-i", "-"] + ([] if mkv else ["-i", str(info.path)])
+    else:
+        ff += ["-i", str(info.path)]
     ff += ["-filter_complex", fc]
     for mode in tags:
         fp = MODES[mode][1]
-        ff += ["-map", f"[{labels[mode]}]", *_stream_args(info, opts, src),
-               "-map_chapters", str(src), "-map_metadata", str(src),
-               "-c:v", "libx264", "-preset", opts.preset, "-crf", str(opts.crf),
-               "-x264-params", f"frame-packing={fp}"]
+        if mkv:
+            ff += ["-map", f"[{labels[mode]}]", "-map_chapters", "-1", "-map_metadata", "-1",
+                   "-c:v", "libx264", "-preset", opts.preset, "-crf", str(opts.crf),
+                   "-x264-params", f"frame-packing={fp}"]
+        else:
+            ff += ["-map", f"[{labels[mode]}]", *_stream_args(info, opts, src),
+                   "-map_chapters", str(src), "-map_metadata", str(src),
+                   "-c:v", "libx264", "-preset", opts.preset, "-crf", str(opts.crf),
+                   "-x264-params", f"frame-packing={fp}"]
         if pipe:        # the decoder's raw frames carry no colour tags
             ff += ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                    "-color_range", "tv"]
         if opts.container == "mp4":
             ff += ["-movflags", "+faststart"]
-        if opts.minutes:
+        if opts.minutes and mkv:    # one second extra with a keyframe at the cut, where mkvmerge splits
+            ff += ["-t", f"{opts.minutes * 60 + 1:.3f}", "-force_key_frames", f"expr:gte(t,{opts.minutes * 60:.3f})"]
+        elif opts.minutes:
             ff += ["-t", f"{opts.minutes * 60:.3f}"]
-        ff += ["-f", "matroska" if opts.container == "mkv" else "mp4", str(parts[mode])]
+        ff += ["-f", "matroska" if mkv else "mp4", str(vparts[mode] if mkv else parts[mode])]
 
     tmp = tempfile.mkdtemp(prefix="mvc3d_")
     procs = []
@@ -512,11 +568,7 @@ def convert(info, opts, log=print, progress=lambda f, text="": None, cancel=None
     except BaseException:
         for pr in procs:
             pr.kill()
-        for m in parts.values():
-            try:
-                m.unlink()
-            except OSError:
-                pass
+        _remove(parts, vparts)
         raise
     finally:
         for pr in procs:
@@ -525,10 +577,13 @@ def convert(info, opts, log=print, progress=lambda f, text="": None, cancel=None
 
     done = []
     for mode in tags:
-        if opts.container == "mkv":
-            # tell players which 3D layout this is: Matroska stereo-mode 1 = SBS (left first), 3 = TAB (left first)
-            subprocess.run([tools["mkvpropedit"], str(parts[mode]), "--edit", "track:v1",
-                            "--set", f"stereo-mode={MODES[mode][2]}"], capture_output=True)
+        if mkv:
+            try:
+                _mux_mkv(tools["mkvmerge"], info, opts, mode, vparts[mode], parts[mode], log, cancel)
+            except BaseException:
+                _remove(parts, vparts)
+                raise
+            vparts[mode].unlink()
         os.replace(parts[mode], finals[mode])
         done.append(finals[mode])
         log(f"Wrote {finals[mode]}")
