@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=3D MKV Converter
+Comment=Convert 3D Blu-ray MKV files to SBS or TAB, or repack SBS/TAB files
+Exec=mvc3d-gui %f
+Icon=mvc3d
+Terminal=false
+Categories=AudioVideo;Video;
+MimeType=video/x-matroska;
+Keywords=3d;sbs;tab;mkv;mvc;blu-ray;ffmpeg;

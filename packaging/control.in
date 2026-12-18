@@ -1,0 +1,15 @@
+Package: mvc3d
+Version: @VERSION@
+Section: video
+Priority: optional
+Architecture: amd64
+Depends: python3 (>= 3.9), python3-tk, ffmpeg, mkvtoolnix, libc6 (>= 2.34)
+Installed-Size: @SIZE@
+Maintainer: Local build <noreply@localhost>
+Description: convert 3D Blu-ray MKV files to SBS or TAB
+ Turns a 3D Blu-ray MKV (AVC + MVC, as made by MakeMKV) into half or full side-by-side
+ and/or top-and-bottom files (MKV or MP4), keeping the audio, subtitles and chapters.
+ Both eyes are decoded with the bundled edge264-mvc decoder and encoded with ffmpeg/x264.
+ A file that is already SBS or TAB can be repacked to the other layout.
+ .
+ Window: mvc3d-gui. Command line: mvc3d FILE.mkv --sbs --tab (see mvc3d --help).

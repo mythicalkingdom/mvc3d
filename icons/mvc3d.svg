@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect width="256" height="256" rx="48" fill="#9b3d3d"/>
+  <!-- two eyes' views, offset like a stereo pair: slate-blue (back) and white (front) -->
+  <rect x="30" y="50" width="150" height="104" rx="14" fill="#3d5a8a"/>
+  <rect x="76" y="90" width="150" height="104" rx="14" fill="#ffffff"/>
+  <path d="M126 114 L126 170 L174 142 Z" fill="#9b3d3d" stroke="#9b3d3d" stroke-width="6" stroke-linejoin="round"/>
+  <!-- timeline, as in the other video apps -->
+  <rect x="34" y="216" width="188" height="10" rx="5" fill="#ffffff" opacity="0.9"/>
+</svg>
