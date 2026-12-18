@@ -40,7 +40,7 @@ is included.
 
 ### Running from a checkout
 
-    git clone --recurse-submodules <this repository>      # or: git submodule update --init
+    git clone --recurse-submodules https://github.com/mythicalkingdom/mvc3d      # or: git submodule update --init
     make -C tools/edge264-mvc                             # the decoder, a submodule (see Credits)
     python3 mvc3d_gui.py [movie.mkv]                      # window
     python3 mvc3d.py movie.mkv --sbs --tab                # command line, --help lists the options

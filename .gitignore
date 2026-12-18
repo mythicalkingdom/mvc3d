@@ -3,3 +3,5 @@ __pycache__/
 *.deb
 # movies, test clips and outputs
 private/
+# local launcher with absolute paths (the .deb installs packaging/mvc3d.desktop)
+/mvc3d.desktop
